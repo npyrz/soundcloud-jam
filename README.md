@@ -98,6 +98,10 @@ test/             run with npm test
 
 Built with Node.js, [`ws`](https://github.com/websockets/ws), [`cloudflared`](https://github.com/JacobLinCool/node-cloudflared) and plain JavaScript, with no build step.
 
+## License
+
+[MIT](LICENSE)
+
 ---
 
 This is a personal project and isn't affiliated with SoundCloud, Spotify or Cloudflare.
