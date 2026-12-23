@@ -6,7 +6,7 @@
 const WIDGET = 'https://w.soundcloud.com/player/';
 const OPTIONS = {
   auto_play: false,
-  visual: false,
+  visual: true,
   show_artwork: true,
   show_comments: false,
   show_teaser: false,
@@ -17,7 +17,7 @@ const OPTIONS = {
 };
 
 const HARD_DRIFT_MS = 1000; // re-seek if we wander this far while playing
-const TIGHT_DRIFT_MS = 300; // right after a start or seek we aim tighter
+const TIGHT_DRIFT_MS = 150; // right after a start or seek we aim tighter
 const SETTLE_MS = 1500; // ignore drift while audio is still buffering
 const BLOCKED_AFTER_MS = 5000;
 

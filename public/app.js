@@ -7,9 +7,11 @@ const store = {
 };
 
 let ws;
-let state = null; // last { room, you, publicUrl } from the server
+let state = null; // last { room, you, link } from the server
 let player;
-let code = /^\/j\/([a-z0-9]+)$/.exec(location.pathname)?.[1] ?? null;
+let code = null; // the jam we're joining; null starts a new one
+let inviteOpen = null; // null until the user opens or closes the panel themselves
+let showAllMembers = false;
 let name = store.get('jam:name') ?? '';
 let retry = 0;
 let ended = false;
@@ -51,7 +53,7 @@ function connect() {
     setAdding(false);
     if (ended) return;
     if (state) $('offline').hidden = false;
-    else showLobbyError("Can't reach the jam. Retrying…");
+    else showError("Can't reach the jam. Retrying…");
     setTimeout(connect, Math.min(8000, 500 * 2 ** retry++));
   };
 }
@@ -63,9 +65,9 @@ const handlers = {
     retry = 0;
     store.set(`jam:key:${code}`, msg.key);
     history.replaceState(null, '', `/j/${code}`);
-    $('lobby').hidden = true;
-    $('jam').hidden = false;
+    store.set('jam:last', code);
     $('offline').hidden = true;
+    if ($('jam').hidden) showPage('jam');
   },
   state(msg) {
     state = msg;
@@ -75,16 +77,20 @@ const handlers = {
   gone() {
     ended = true;
     ws.close();
-    $('jam').hidden = true;
-    $('lobby').hidden = false;
-    $('lobby-form').hidden = true;
-    $('lobby-title').textContent = 'This jam is over';
-    $('lobby-text').textContent = 'The link has expired or the host restarted the server. Ask them for a new link.';
-    $('lobby-error').hidden = true;
-    $('lobby-new').hidden = false;
     player.apply({ current: null });
+    state = null;
+    showPage('home');
+    history.replaceState(null, '', '/');
+    showHome('That jam has ended.');
   },
-  notice: (msg) => toast(msg.text, msg.kind),
+  notice(msg) {
+    if (state) return toast(msg.text, msg.kind);
+    // We couldn't get in, because the jam is full for example.
+    ws.onclose = null;
+    ws.close();
+    showError(msg.text);
+    $('enter').disabled = false;
+  },
   addDone: () => setAdding(false),
   async expand(msg) {
     setAdding(true, 'Reading…');
@@ -111,32 +117,34 @@ const clock = (ms) => {
   const pad = (n) => String(n).padStart(2, '0');
   return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
 };
+function showPage(page) {
+  $('home').hidden = page !== 'home';
+  $('jam').hidden = page !== 'jam';
+  // Phones tint the browser's own bars with this.
+  document.querySelector('meta[name="theme-color"]').content = page === 'jam' ? '#17131d' : '#ff5c1a';
+  scrollTo(0, 0);
+}
 const smallArt = (url) => url.replace('-t500x500.', '-t120x120.');
 
 function render() {
-  const { room, you, publicUrl } = state;
+  const { room, you } = state;
   const { current } = room;
 
-  $('members').replaceChildren(
-    ...room.members.map((m) =>
-      el('li', { className: m.isHost ? 'host' : '' }, `${m.name}${m.isHost ? ' (host)' : ''}${m.id === you.id ? ' · you' : ''}`),
-    ),
-  );
+  renderMembers(room.members, you);
   $('guest-row').hidden = !you.isHost;
   $('guest').checked = room.guestControls;
-  $('invite-warning').hidden = !isLocal() || Boolean(publicUrl);
+  $('jam-name').textContent = jamName(room.members.find((m) => m.isHost)?.name, you.isHost);
+  renderInvite();
 
   document.title = current ? `${current.title} · Jam` : 'SoundCloud Jam';
-  $('title').textContent = current ? current.title : 'Add the first song';
-  $('artist').textContent = current ? current.artist : 'Paste a SoundCloud link to get the jam going.';
-  $('added').textContent = current ? `Added by ${current.addedBy.name}` : '';
-  $('art').hidden = !current?.artwork;
-  if (current?.artwork && $('art').src !== current.artwork) $('art').src = current.artwork;
-
-  $('transport').hidden = !current;
-  $('widget').hidden = !current;
+  $('title').textContent = current?.title ?? '';
+  $('artist').textContent = current?.artist ?? '';
+  $('added').textContent = current ? `added by ${current.addedBy.name}` : '';
+  $('backdrop').style.backgroundImage = current?.artwork ? `url("${smallArt(current.artwork)}")` : '';
+  $('nothing').hidden = Boolean(current);
+  $('playing').hidden = !current;
   $('toggle').textContent = room.playing ? 'Pause' : 'Play';
-  for (const id of ['toggle', 'skip']) $(id).disabled = !you.canControl;
+  for (const id of ['toggle', 'skip']) $(id).hidden = !you.canControl;
   $('seek').disabled = !you.canControl || !room.durationMs;
   $('host-only').hidden = you.canControl;
 
@@ -144,6 +152,53 @@ function render() {
   $('empty').hidden = room.queue.length > 0;
   renderQueue(room.queue, you);
   renderTime();
+}
+
+// The host and you come first. A big crowd is cut short until someone asks to see it all.
+function renderMembers(members, you) {
+  const hadFocus = document.activeElement?.closest('#members button');
+  const rank = (m) => (m.isHost ? 0 : m.id === you.id ? 1 : 2);
+  const sorted = [...members].sort((a, b) => rank(a) - rank(b));
+  const crowd = members.length > 6;
+  const shown = crowd && !showAllMembers ? sorted.slice(0, 4) : sorted;
+  $('members').className = crowd && showAllMembers ? 'all' : '';
+  $('members').replaceChildren(
+    ...shown.map((m) => {
+      const tags = [m.isHost && 'host', m.id === you.id && 'you'].filter(Boolean).join(', ');
+      return el('li', {}, el('span', { className: 'name', textContent: m.name, title: m.name }), ...(tags ? [el('span', { className: 'dim', textContent: `(${tags})` })] : []));
+    }),
+  );
+  if (!crowd) return;
+  const more = el('button', {
+    type: 'button',
+    textContent: showAllMembers ? 'Show fewer' : `and ${members.length - shown.length} more`,
+    ariaExpanded: String(showAllMembers),
+    onclick() {
+      showAllMembers = !showAllMembers;
+      renderMembers(state.room.members, state.you);
+    },
+  });
+  $('members').append(el('li', {}, more));
+  if (hadFocus) more.focus();
+}
+
+// The invite panel opens by itself while you're alone, and stays how you leave it after that.
+function renderInvite() {
+  const { room, link } = state;
+  const open = inviteOpen ?? room.members.length < 2;
+  $('invite-panel').hidden = !open;
+  $('invite').ariaExpanded = String(open);
+
+  // The host computer is on localhost, which is no use to friends.
+  const origin = onLaptop() ? link.url : location.origin;
+  $('invite-link').hidden = !origin;
+  $('invite-url').value = origin ? `${origin}/j/${room.code}` : '';
+  $('invite-code').textContent = prettyCode(room.code);
+  $('invite-text').textContent = origin
+    ? 'Send this link. It works from anywhere, on a phone or computer.'
+    : link.state === 'opening'
+      ? 'Your invite link is being set up. It appears here in under a minute.'
+      : "Friends can't join right now because this jam has no public link. To get one, restart SoundCloud Jam on this computer.";
 }
 
 function renderQueue(queue, you) {
@@ -202,9 +257,10 @@ const STATUS = {
 };
 function showStatus(status) {
   $('status').textContent = STATUS[status];
+  $('status').className = `status ${status}`;
   const text = {
     left: "You paused your own player. Everyone else is still listening.",
-    blocked: "Your browser hasn't started the sound. Press the button, or press play in the SoundCloud player below.",
+    blocked: "Your browser hasn't started the sound. Press the button, or press play in the SoundCloud player above.",
   }[status];
   $('rejoin-row').hidden = !text;
   if (text) $('rejoin-text').textContent = text;
@@ -224,30 +280,158 @@ function setAdding(busy, label = 'Adding…') {
   $('add').disabled = busy;
   $('add').textContent = busy ? label : 'Add';
 }
-function showLobbyError(text) {
+function showError(text) {
   $('lobby-error').textContent = text;
-  $('lobby-error').hidden = false;
+  $('lobby-error').hidden = !text;
 }
-const isLocal = () => ['localhost', '127.0.0.1'].includes(location.hostname);
+const onLaptop = () => ['localhost', '127.0.0.1'].includes(location.hostname);
+const jamName = (host, mine) => (mine ? 'Your jam' : host ? `${host}${/s$/i.test(host) ? '’' : '’s'} jam` : 'The jam');
+const prettyCode = (c) => c.replace(/^(.{4})(.+)$/, '$1-$2');
+
+// --- home page -------------------------------------------------------------
+async function getJson(path) {
+  const res = await fetch(path);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(res.statusText);
+  return res.json();
+}
+
+// The card at the top of the home page: join the jam in `jam`, or start one if it's null.
+function showEntry(jam, { local = false } = {}) {
+  code = jam?.code ?? null;
+  const mine = jam && (jam.main ? local : Boolean(store.get(`jam:key:${jam.code}`)));
+  const song = jam?.current;
+
+  $('entry-now').hidden = !song;
+  if (song) {
+    $('entry-now-label').textContent = jam.playing ? 'Playing now' : 'Paused on';
+    $('entry-song').textContent = song.artist ? `${song.title} by ${song.artist}` : song.title;
+    $('entry-art').hidden = !song.artwork;
+    if (song.artwork) $('entry-art').src = smallArt(song.artwork);
+  }
+
+  const people = jam?.people === 1 ? '1 person is' : `${jam?.people} people are`;
+  const inIt = jam?.playing ? `${people} listening now.` : `${people} in it now.`;
+  if (!jam) {
+    $('entry-title').textContent = 'Start a separate jam';
+    $('entry-text').textContent = "You'll be the host, and you'll get a link to send to friends.";
+    $('enter').textContent = 'Start jam';
+  } else if (mine) {
+    $('entry-title').textContent = jam.main ? 'Your jam is ready' : 'Go back to your jam';
+    $('entry-text').textContent = jam.people
+      ? inIt
+      : song
+        ? 'Your songs are still there. Go in to carry on.'
+        : "You're the host. Go in to get your invite link and queue the first song.";
+    $('enter').textContent = 'Open jam';
+  } else {
+    $('entry-title').textContent = `Join ${jam.host ? jamName(jam.host) : 'the jam'}`;
+    $('entry-text').textContent = jam.people
+      ? `${inIt}${jam.playing ? ' Music starts as soon as you join.' : ''}`
+      : "Nobody's in it right now. Go in and queue something up while you wait.";
+    $('enter').textContent = 'Join and listen';
+  }
+  $('lobby-form').hidden = false;
+  $('enter').disabled = false;
+}
+
+async function showHome(message = '') {
+  $('entry-back').hidden = true;
+  $('other').hidden = false;
+  showError(message);
+  try {
+    const { main, local } = await getJson('/api/home');
+    showEntry(main, { local });
+  } catch {
+    $('entry-title').textContent = "Can't reach the jam";
+    $('entry-text').textContent = "The host's computer may be asleep or offline. Reload the page to try again.";
+  }
+}
+
+async function showInvite(wanted) {
+  try {
+    const jam = await getJson(`/api/jam/${wanted}`);
+    if (!jam) {
+      history.replaceState(null, '', '/');
+      return showHome('That invite has expired. This is the jam running now.');
+    }
+    const { local } = jam.main ? await getJson('/api/home') : {};
+    showEntry(jam, { local });
+    $('entry-back').hidden = false;
+  } catch {
+    showHome();
+  }
+}
+
+// Accepts a full invite link, or a code with any mix of capitals, spaces and dashes.
+function readCode(text) {
+  const inLink = /\/j\/([a-z0-9]+)/i.exec(text)?.[1];
+  const plain = (inLink ?? text).toLowerCase().replace(/[\s-]/g, '');
+  return /^[a-z0-9]{8}$/.test(plain) ? plain : null;
+}
+
+$('code-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const fail = (text) => {
+    $('code-error').textContent = text;
+    $('code-error').hidden = !text;
+  };
+  fail('');
+  const wanted = readCode($('code').value);
+  if (!wanted) return fail('Codes are 8 characters, like abcd-2345.');
+  try {
+    if (!(await getJson(`/api/jam/${wanted}`))) return fail("No jam has that code. It may have ended, so ask for a new link.");
+    location.href = `/j/${wanted}`;
+  } catch {
+    fail("Couldn't check that code. Try again in a moment.");
+  }
+};
+
+$('separate').onclick = () => {
+  showEntry(null);
+  showError('');
+  $('other').hidden = true;
+  $('entry-back').hidden = false;
+  $('name').focus();
+};
+
+function drawWave() {
+  const bars = Array.from({ length: 150 }, (_, i) => {
+    const h = 12 + 88 * Math.abs(Math.sin(i * 0.21) * Math.cos(i * 0.057 + 1) * (0.55 + 0.45 * Math.sin(i * 2.4)));
+    return `M${i * 8} ${100 - h}h5v${h}h-5z`;
+  }).join('');
+  const svg = (className) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    node.setAttribute('viewBox', '0 0 1200 100');
+    node.setAttribute('preserveAspectRatio', 'none');
+    node.setAttribute('class', className);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', bars);
+    node.append(path);
+    return node;
+  };
+  $('wave').append(svg('rest'), svg('played'), el('div', { className: 'head' }, el('span', { textContent: 'You and your friends' })));
+}
+
+$('name').value = name;
+drawWave();
+const invited = /^\/j\/([a-z0-9]+)$/.exec(location.pathname)?.[1];
+if (invited) showInvite(invited);
+else showHome();
 
 // --- controls --------------------------------------------------------------
-$('name').value = name;
-if (code) {
-  $('lobby-title').textContent = 'Join the jam';
-  $('enter').textContent = 'Join and listen';
-}
-
 $('lobby-form').onsubmit = (e) => {
   e.preventDefault();
   if (!window.SC?.Widget) {
-    return showLobbyError("SoundCloud's player was blocked. Turn off your ad blocker for this page, then reload.");
+    return showError("SoundCloud's player was blocked. Turn off your ad blocker for this page, then reload.");
   }
   name = $('name').value.trim();
   if (!name) return;
   store.set('jam:name', name);
   $('enter').disabled = true;
-  $('lobby-error').hidden = true;
-  player = new JamPlayer($('widget'), serverNow, {
+  showError('');
+  ended = false;
+  player ??= new JamPlayer($('widget'), serverNow, {
     status: showStatus,
     duration: (id, ms) => send({ t: 'duration', id, ms }),
     done: (rev, kind) => send({ t: 'done', rev, kind }),
@@ -266,8 +450,11 @@ $('add-form').onsubmit = (e) => {
   setAdding(true);
   send({ t: 'add', url });
   $('link').value = '';
+  // Put the phone keyboard away, since it covers the message that comes back.
+  if (matchMedia('(pointer: coarse)').matches) $('link').blur();
 };
 
+$('add-first').onclick = () => $('link').focus();
 $('toggle').onclick = () => send({ t: state.room.playing ? 'pause' : 'play' });
 $('skip').onclick = () => send({ t: 'skip', id: state.room.current?.id });
 $('guest').onchange = (e) => send({ t: 'guestControls', on: e.target.checked });
@@ -279,6 +466,10 @@ $('volume').oninput = (e) => {
   player.setVolume(Number(e.target.value));
   store.set('jam:volume', e.target.value);
 };
+// iPhones and iPads ignore this slider, sometimes only a moment after seeming to accept it.
+const probe = new Audio();
+probe.volume = 0.5;
+setTimeout(() => ($('volume-row').hidden = probe.volume !== 0.5));
 $('seek').oninput = (e) => {
   dragging = true;
   $('elapsed').textContent = clock((e.target.value / 1000) * state.room.durationMs);
@@ -288,13 +479,22 @@ $('seek').onchange = (e) => {
   send({ t: 'seek', pos: (e.target.value / 1000) * state.room.durationMs });
 };
 
-$('invite').onclick = async () => {
-  // The host is usually on localhost, which is no use to friends.
-  const url = `${isLocal() && state.publicUrl ? state.publicUrl : location.origin}/j/${code}`;
+$('invite').onclick = () => {
+  inviteOpen = $('invite-panel').hidden;
+  renderInvite();
+};
+$('invite-close').onclick = () => {
+  inviteOpen = false;
+  renderInvite();
+  $('invite').focus();
+};
+$('invite-url').onfocus = (e) => e.target.select();
+$('copy').onclick = async () => {
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText($('invite-url').value);
     toast('Invite link copied', 'ok');
   } catch {
-    toast(url, 'ok');
+    $('invite-url').focus();
+    toast('Select the link and copy it', 'ok');
   }
 };

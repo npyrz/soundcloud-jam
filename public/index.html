@@ -2,79 +2,152 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#16130f">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ff5c1a">
   <title>SoundCloud Jam</title>
+  <meta property="og:title" content="You're invited to a SoundCloud Jam">
+  <meta property="og:description" content="Open the link, type your name, and listen together. No account needed.">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <main id="lobby" class="lobby">
-    <h1 id="lobby-title">Start a jam</h1>
-    <p id="lobby-text">Queue SoundCloud tracks with friends and hear them at the same time.</p>
-    <form id="lobby-form">
-      <label for="name">Your name</label>
-      <input id="name" maxlength="30" autocomplete="nickname" required>
-      <button class="primary" id="enter">Start jam</button>
-    </form>
-    <p id="lobby-error" class="error" role="alert" hidden></p>
-    <a id="lobby-new" href="/" hidden>Start a new jam instead</a>
-  </main>
+  <div id="home" class="home">
+    <div class="hero">
+      <a class="brand" href="/">SoundCloud Jam</a>
+      <div class="pitch">
+        <h1>Same song,<br>same second.</h1>
+        <p>Queue up SoundCloud with your friends and hear it together, wherever everyone is.</p>
+      </div>
+      <div id="wave" class="wave" aria-hidden="true"></div>
+    </div>
+
+    <main class="entry">
+      <section class="card" aria-labelledby="entry-title">
+        <div id="entry-now" class="entry-now" hidden>
+          <img id="entry-art" alt="" hidden>
+          <p><span id="entry-now-label" class="dim"></span><br><strong id="entry-song"></strong></p>
+        </div>
+        <h2 id="entry-title">Finding the jam…</h2>
+        <p id="entry-text"></p>
+        <p id="lobby-error" class="error" role="alert" hidden></p>
+        <form id="lobby-form" hidden>
+          <label for="name">Your name</label>
+          <div class="row">
+            <input id="name" maxlength="30" autocomplete="nickname" placeholder="What friends will see" required>
+            <button class="primary" id="enter">Join and listen</button>
+          </div>
+        </form>
+        <p id="entry-back" hidden><a href="/">Back to the home page</a></p>
+      </section>
+
+      <div id="other" class="other" hidden>
+        <section>
+          <h3>Have an invite?</h3>
+          <p>Paste the link or type the code a friend sent you.</p>
+          <form id="code-form" class="row">
+            <input id="code" aria-label="Invite link or code" placeholder="abcd-2345" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <button>Find jam</button>
+          </form>
+          <p id="code-error" class="error" role="alert" hidden></p>
+        </section>
+        <section>
+          <h3>Want a separate queue?</h3>
+          <p>Start another jam with its own songs. You'll be its host, and only people you invite can find it.</p>
+          <button id="separate" type="button">Start a separate jam</button>
+        </section>
+      </div>
+
+      <section class="how">
+        <h3>How it works</h3>
+        <ol>
+          <li><strong>Join with your name.</strong> There's no account and nothing to install.</li>
+          <li><strong>Add songs.</strong> In SoundCloud, press Share, copy the link, and paste it into the jam.</li>
+          <li><strong>Listen together.</strong> The song plays on everyone's own phone or computer, at the same moment.</li>
+        </ol>
+      </section>
+    </main>
+  </div>
 
   <div id="jam" class="jam" hidden>
+    <div id="backdrop" class="backdrop" aria-hidden="true"></div>
     <header>
-      <div class="people">
-        <ul id="members" aria-label="People in this jam"></ul>
+      <div>
+        <a class="leave" href="/">Leave jam</a>
+        <h1 id="jam-name"></h1>
       </div>
-      <label class="switch" id="guest-row" hidden>
-        <input type="checkbox" id="guest"> Guests can control playback
-      </label>
-      <button class="primary" id="invite">Copy invite link</button>
+      <ul id="members" aria-label="People in this jam"></ul>
+      <button class="primary" id="invite" aria-controls="invite-panel" aria-expanded="false">Invite friends</button>
     </header>
-    <p id="invite-warning" class="banner" hidden>There's no public link right now, so only this laptop can join.</p>
+
     <p id="offline" class="banner" role="status" hidden>Connection lost. Reconnecting…</p>
 
-    <section class="now" aria-label="Now playing">
-      <div class="track">
-        <img id="art" alt="" hidden>
-        <div>
-          <h1 id="title"></h1>
-          <p id="artist"></p>
-          <p id="added" class="dim"></p>
-        </div>
+    <section id="invite-panel" class="invite" aria-labelledby="invite-title" hidden>
+      <div>
+        <h2 id="invite-title">Invite friends</h2>
+        <p id="invite-text"></p>
       </div>
-
-      <div id="transport" hidden>
-        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in song">
-        <div class="times"><span id="elapsed">0:00</span><span id="status" role="status"></span><span id="total"></span></div>
-        <div class="controls">
-          <button id="toggle" class="primary">Play</button>
-          <button id="skip">Skip</button>
-          <label class="volume">Volume <input type="range" id="volume" min="0" max="100"></label>
-        </div>
-        <p id="host-only" class="dim" hidden>The host controls playback. You can add songs and remove your own.</p>
-      </div>
-
-      <div id="rejoin-row" class="banner" hidden>
-        <span id="rejoin-text"></span>
-        <button id="rejoin">Listen along</button>
-      </div>
-      <p id="preview" class="dim" hidden>SoundCloud only allows a short preview of this track.</p>
-      <div id="widget"></div>
-    </section>
-
-    <section class="queue" aria-label="Queue">
-      <form id="add-form">
-        <label for="link">Add a song or playlist</label>
+      <div id="invite-link" class="invite-link">
         <div class="row">
-          <input id="link" placeholder="Paste a SoundCloud link" autocomplete="off" inputmode="url" required>
-          <button id="add">Add</button>
+          <input id="invite-url" type="text" readonly aria-label="Invite link">
+          <button class="primary" id="copy" type="button">Copy link</button>
         </div>
-      </form>
-      <h2>Up next <span id="count" class="dim"></span></h2>
-      <ol id="queue"></ol>
-      <p id="empty" class="dim">Nothing queued. Paste a link above to add the next song.</p>
+        <p class="dim">Friends already on this site can type the code <strong id="invite-code" class="code"></strong></p>
+      </div>
+      <button id="invite-close" class="close" type="button" aria-label="Close invite">×</button>
     </section>
+
+    <main class="stage">
+      <section class="now" aria-label="Now playing">
+        <div id="nothing" class="nothing">
+          <h2>Nothing's playing yet</h2>
+          <p>Add the first song and it starts for everyone.</p>
+          <button id="add-first" type="button">Add a song</button>
+        </div>
+
+        <div id="playing" hidden>
+          <div id="widget" class="widget"></div>
+          <div id="rejoin-row" class="banner" hidden>
+            <span id="rejoin-text"></span>
+            <button id="rejoin">Listen along</button>
+          </div>
+          <div class="track">
+            <div>
+              <h2 id="title"></h2>
+              <p><span id="artist"></span> <span id="added" class="dim"></span></p>
+            </div>
+            <span id="status" class="status" role="status"></span>
+          </div>
+          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in song">
+          <div class="times"><span id="elapsed">0:00</span><span id="total"></span></div>
+          <div class="controls">
+            <button id="toggle" class="primary">Play</button>
+            <button id="skip">Skip</button>
+            <label class="volume" id="volume-row">My volume <input type="range" id="volume" min="0" max="100"></label>
+          </div>
+          <p id="preview" class="dim" hidden>SoundCloud only allows a short preview of this track.</p>
+        </div>
+
+        <label class="switch" id="guest-row" hidden>
+          <input type="checkbox" id="guest">
+          <span><strong>Guests can control playback</strong><br><span class="dim">Lets everyone pause, skip and reorder songs.</span></span>
+        </label>
+        <p id="host-only" class="dim" hidden>The host controls playback. You can add songs and remove your own.</p>
+      </section>
+
+      <section class="queue" aria-label="Queue">
+        <form id="add-form">
+          <label for="link">Add a song or playlist</label>
+          <div class="row">
+            <input id="link" placeholder="Paste a SoundCloud link" autocomplete="off" inputmode="url" required aria-describedby="link-help">
+            <button id="add">Add</button>
+          </div>
+          <p id="link-help" class="dim">In SoundCloud, press Share, then copy the link.</p>
+        </form>
+        <h2>Up next <span id="count" class="dim"></span></h2>
+        <ol id="queue"></ol>
+        <p id="empty" class="dim">The queue is empty. Songs you add show up here.</p>
+      </section>
+    </main>
   </div>
 
   <div id="toast" role="status" hidden></div>
