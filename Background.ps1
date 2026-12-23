@@ -21,9 +21,11 @@ if (Test-Path $pidFile) {
 if (Test-Path $addressFile) { Remove-Item $addressFile }
 if ($Stop) { return }
 
-$node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+# A copy of Node.js unzipped into this folder comes first, then one that's installed.
+$node = (Get-ChildItem 'node-v*\node.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+if (-not $node) { $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source }
 if (-not $node -and (Test-Path "$env:ProgramFiles\nodejs\node.exe")) { $node = "$env:ProgramFiles\nodejs\node.exe" }
-if (-not $node) { Write-Host "Node.js isn't installed on this computer. Get it from https://nodejs.org, then run this again."; exit 1 }
+if (-not $node) { Write-Host "Node.js isn't installed on this computer. Install it from https://nodejs.org, or unzip its Windows zip into this folder. Then run this again."; exit 1 }
 
 if (-not (Test-Path 'node_modules')) {
   Write-Host 'Setting up for the first time...'

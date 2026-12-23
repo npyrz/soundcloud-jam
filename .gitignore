@@ -3,3 +3,5 @@ node_modules/
 *.log
 address.txt
 jam.pid
+node-v*/
+node.zip
