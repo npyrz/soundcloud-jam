@@ -1,0 +1,19 @@
+{
+  "name": "soundcloud-jam",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Listen to SoundCloud together, in sync, from a server on your own laptop.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "local": "node server/index.js --local",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cloudflared": "^0.9.0",
+    "ws": "^8.23.4"
+  }
+}
