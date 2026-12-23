@@ -15,7 +15,7 @@
 
 - **Synced playback.** Everyone hears the same moment on their own device, and late joiners drop in at the right spot.
 - **One shared queue.** Anyone can paste SoundCloud track or playlist links, including the short links from the mobile app.
-- **Host controls.** The host runs playback, and can let guests control it too.
+- **Host controls.** The host runs playback from any device, and can let guests control it too.
 - **A link is all friends need.** One computer runs the jam. Everyone else opens a web address on a phone or computer, with no account or install.
 - **Room for a crowd.** Up to 50 people can be in one jam.
 - **No API key.** It uses SoundCloud's own embedded player and public link lookup.
@@ -28,6 +28,8 @@ Do this on the one computer that will host. You need [Node.js](https://nodejs.or
 git clone https://github.com/npyrz/soundcloud-jam.git
 ```
 
+You can also use **Code > Download ZIP** on GitHub and extract it.
+
 Then open the folder and double-click **Start-Jam.cmd** (Windows) or **start-jam.command** (macOS). The first start sets everything up. If you prefer a terminal, run `npm install` once and then `npm start`.
 
 1. Your jam opens in the browser. Type your name to go in. You're the host.
@@ -37,27 +39,38 @@ Then open the folder and double-click **Start-Jam.cmd** (Windows) or **start-jam
 
 Only the host computer has a console window. Closing it ends the jam.
 
+The first start downloads Cloudflare's `cloudflared` program into `node_modules`. It provides the public address.
+
 ### Run it on a computer you're not sitting at
 
-On Windows, run this in the project folder:
+This suits a spare Windows laptop that stays on. It runs with no window, and you host from your own phone or computer. In PowerShell on that machine, in the project folder:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File Background.ps1          # start, with no window
+powershell -ExecutionPolicy Bypass -File Background.ps1          # start or restart
 powershell -ExecutionPolicy Bypass -File Background.ps1 -Stop    # stop
 ```
 
-It prints two addresses and saves them in `address.txt`:
+It prints two addresses, and keeps them in `address.txt` while the jam runs:
 
 - **Friends** is the one to share.
-- **Host** makes whoever opens it the host, from any device. Keep it to yourself.
+- **Host (private)** makes whoever opens it the host, from any device. Keep it to yourself.
 
-A normal `npm start` shows both in the console too. Restarting the computer ends the jam.
+`npm start` shows both in its console too.
 
-The first start downloads Cloudflare's `cloudflared` program into `node_modules`. It provides the public address.
+**No Node.js on that machine?** You don't have to install it. This downloads a copy into the project folder, and `Background.ps1` finds it there:
+
+```powershell
+curl.exe -fLo node.zip https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip
+tar.exe -xf node.zip
+```
+
+**After the computer restarts,** run `Background.ps1` again and send out the new address.
+
+**To update,** stop the jam, copy the new files over the old ones, delete `node_modules`, and start it again.
 
 ### More than one jam
 
-The home page shows the main jam, hosted by whoever is at the host computer. Anyone can also press **Start a separate jam** to get their own queue and be its host. Separate jams aren't listed, so people need the link or code to find them.
+The home page shows the main jam. Anyone can also press **Start a separate jam** to get their own queue and be its host. Separate jams aren't listed, so people need the link or code to find them.
 
 ## Who can do what
 
@@ -69,7 +82,7 @@ The home page shows the main jam, hosted by whoever is at the host computer. Any
 | Reorder the queue, remove any song | ✓ | | ✓ |
 | Turn guest controls on or off | ✓ | | |
 
-In the main jam, the host is anyone using the host computer itself. In a separate jam, it's the person who started it, in the browser they started it from.
+In the main jam, the host is anyone using the host computer itself, or anyone who opened the private host link. In a separate jam, it's the person who started it, in the browser they started it from.
 
 ## Commands
 
@@ -78,6 +91,7 @@ In the main jam, the host is anyone using the host computer itself. In a separat
 | `npm start` | Runs the server and opens a public address |
 | `npm run local` | Runs without a public address |
 | `npm test` | Runs the tests |
+| `Background.ps1` | Runs with no window on Windows. Add `-Stop` to stop it |
 
 The server uses port 3000, or the next free one if that's taken. To pick one yourself, set `PORT`:
 
@@ -103,6 +117,8 @@ $env:PORT=4000; npm start         # PowerShell
 | "SoundCloud's player was blocked" | Turn off your ad blocker for the page and reload |
 | A friend sees "site not found" | Wait a minute and try again, since a new address takes time to go live |
 | "That invite has expired" | The server was restarted. Ask the host for the new address |
+| Your invite link shows you as a guest | Open the **Host (private)** address instead |
+| Windows warns about **Start-Jam.cmd** | Choose **More info > Run anyway**. Windows warns about scripts from the internet |
 | Volume slider does nothing on iPhone | iOS doesn't let web pages change the volume. Use the volume buttons |
 
 ## How it works
@@ -120,6 +136,8 @@ public/
   app.js          the page
   player.js       keeps the SoundCloud player in sync
 test/             run with npm test
+Start-Jam.cmd, start-jam.command    double-click to start
+Background.ps1                      start with no window
 ```
 
 Built with Node.js, [`ws`](https://github.com/websockets/ws), [`cloudflared`](https://github.com/JacobLinCool/node-cloudflared) and plain JavaScript, with no build step.
