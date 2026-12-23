@@ -42,7 +42,7 @@ async function start(t) {
     if (hello) c.send(hello);
     return c;
   }
-  return { host, client };
+  return { app, host, client };
 }
 
 test('host and guest share one jam, with permissions and reconnect', async (t) => {
@@ -71,6 +71,49 @@ test('host and guest share one jam, with permissions and reconnect', async (t) =
   await guest.state((m) => m.room.members.length === 1);
   const back = await client({ t: 'join', code, name: 'Ana', key });
   assert.equal((await back.state(() => true)).you.isHost, true);
+});
+
+const TUNNEL = { headers: { 'cf-ray': 'abc' } };
+
+test('the laptop hosts the main jam, and visitors from the tunnel are guests', async (t) => {
+  const { client, host } = await start(t);
+  const home = await (await fetch(`http://${host}/api/home`)).json();
+  assert.equal(home.local, true);
+  assert.deepEqual([home.main.main, home.main.host, home.main.people, home.main.current], [true, null, 0, null]);
+  const remote = await (await fetch(`http://${host}/api/home`, TUNNEL)).json();
+  assert.equal(remote.local, false);
+
+  const { code } = home.main;
+  const friend = await client({ t: 'join', code, name: 'Bo' }, TUNNEL);
+  assert.equal((await friend.state(() => true)).you.isHost, false, 'arriving first does not make a friend the host');
+  const owner = await client({ t: 'join', code, name: 'Ana' });
+  assert.equal((await owner.state(() => true)).you.isHost, true);
+
+  friend.send({ t: 'add', url: '7' });
+  await owner.state((m) => m.room.current);
+  const jam = await (await fetch(`http://${host}/api/jam/${code}`, TUNNEL)).json();
+  assert.deepEqual([jam.host, jam.people, jam.current.title], ['Ana', 2, 'Song 7']);
+  assert.ok(!JSON.stringify(jam).includes('Bo'), 'guest names stay inside the jam');
+});
+
+test('separate jams are reachable by code but not listed on the home page', async (t) => {
+  const { client, host } = await start(t);
+  const owner = await client({ t: 'create', name: 'Cy' }, TUNNEL);
+  const { code } = await owner.next((m) => m.t === 'joined');
+  assert.equal((await owner.state(() => true)).you.isHost, true);
+  assert.equal((await (await fetch(`http://${host}/api/jam/${code}`)).json()).host, 'Cy');
+  assert.ok(!(await (await fetch(`http://${host}/api/home`)).text()).includes(code));
+  assert.equal((await fetch(`http://${host}/api/jam/nope`)).status, 404);
+});
+
+test('people in the jam see the public address change', async (t) => {
+  const { client, app } = await start(t);
+  const owner = await client({ t: 'create', name: 'Ana' });
+  assert.equal((await owner.state(() => true)).link.state, 'off');
+  app.setLink('opening');
+  await owner.state((m) => m.link.state === 'opening');
+  app.setLink('ready', 'https://x.test');
+  assert.equal((await owner.state((m) => m.link.state === 'ready')).link.url, 'https://x.test');
 });
 
 test('playlists are expanded, skipping unavailable songs', async (t) => {

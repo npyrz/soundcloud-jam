@@ -6,9 +6,9 @@ const track = (n) => ({ url: `https://api.soundcloud.com/tracks/${n}`, title: `S
 
 function setup() {
   let time = 1_000_000;
-  const room = new Room('testroom', () => time);
+  const room = new Room('testroom', { now: () => time });
   const [hostConn, guestConn] = [{}, {}];
-  const { member: host } = room.join({ name: 'Host', conn: hostConn });
+  const { member: host } = room.join({ name: 'Host', conn: hostConn, host: true });
   const { member: guest, key: guestKey } = room.join({ name: 'Guest', conn: guestConn });
   return { room, host, guest, guestKey, hostConn, guestConn, wait: (ms) => (time += ms) };
 }
@@ -94,7 +94,7 @@ test('every player reporting the end only advances once', () => {
 test("one listener's blocked or early-ending track doesn't skip it for everyone", () => {
   const { room, host, guest, hostConn, guestConn, wait } = setup();
   room.add(host, [track(1), track(2)]);
-  room.reportDuration(room.current.id, 200_000);
+  room.reportDuration(host, room.current.id, 200_000);
   wait(30_000);
   assert.equal(room.reportDone(guest, guestConn, room.rev, 'finish'), false);
   assert.equal(room.reportDone(host, hostConn, room.rev, 'error'), true, 'nobody is left playing it');
@@ -103,12 +103,29 @@ test("one listener's blocked or early-ending track doesn't skip it for everyone"
 test('the jam moves on when a song is over even if nobody reports it', () => {
   const { room, host, wait } = setup();
   room.add(host, [track(1), track(2)]);
-  room.reportDuration(room.current.id, 10_000);
+  room.reportDuration(host, room.current.id, 10_000);
   wait(START_LEAD_MS + 12_000);
   assert.equal(room.tick(), false);
   wait(4000);
   assert.equal(room.tick(), true);
   assert.equal(room.current.title, 'Song 2');
+});
+
+test("one guest can't end a song early or stretch it by lying about its length", () => {
+  const { room, host, guest, guestConn, wait } = setup();
+  const third = room.join({ name: 'Third', conn: {} }).member;
+  room.add(host, [track(1), track(2)]);
+  const { id } = room.current;
+  room.reportDuration(guest, id, 1);
+  wait(START_LEAD_MS + 3000);
+  assert.equal(room.reportDone(guest, guestConn, room.rev, 'finish'), false);
+  assert.equal(room.tick(), false);
+  room.reportDuration(third, id, 200_000);
+  room.reportDuration(host, id, 200_000);
+  assert.equal(room.durationMs, 200_000);
+  room.reportDuration(guest, id, 9e9);
+  assert.equal(room.durationMs, 200_000);
+  assert.equal(room.current.title, 'Song 1');
 });
 
 test('an empty jam pauses, and reconnecting keeps your identity', () => {

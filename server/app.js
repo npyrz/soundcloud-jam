@@ -5,7 +5,10 @@ import { CommandError, MAX_QUEUE, Room, newRoomCode } from './room.js';
 import { LinkError, resolveLink, resolveTrackId } from './soundcloud.js';
 
 const MAX_ROOMS = 50;
-const ROOM_TTL_MS = 6 * 60 * 60 * 1000;
+const ROOM_TTL_MS = 6 * 60 * 60 * 1000; // how long an empty jam waits for people to return
+const UNUSED_ROOM_TTL_MS = 5 * 60 * 1000; // same, if nobody ever added a song
+const BROADCAST_DELAY_MS = 30;
+const MAX_BUFFERED = 2 * 1024 * 1024;
 const MAX_PLAYLIST = 100;
 const PLAYLIST_BATCH = 5;
 
@@ -42,12 +45,34 @@ const headersFor = (host) => ({
 const cleanName = (name) =>
   String(name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 30) || 'Someone';
 
+// Cloudflare adds these headers to everything that comes through the tunnel, so
+// without them the visitor is at the host computer.
+const isLocal = (req) =>
+  !req.headers['cf-ray'] &&
+  !req.headers['cf-connecting-ip'] &&
+  /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '');
+
 export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } = {}) {
   const rooms = new Map();
-  let publicUrl = null;
+  const mainRoom = new Room(newRoomCode(), { main: true });
+  rooms.set(mainRoom.code, mainRoom);
+  let link = { state: 'off', url: null }; // the public address: opening | ready | off
 
   const http = createServer(async (req, res) => {
     const path = (req.url ?? '/').split('?')[0];
+    const json = (status, body) =>
+      res
+        .writeHead(status, { ...headersFor(req.headers.host), 'Cache-Control': 'no-store', 'Content-Type': 'application/json' })
+        .end(JSON.stringify(body));
+    if (req.method === 'GET' && path === '/api/home') {
+      return json(200, { main: mainRoom.summary(), local: isLocal(req) });
+    }
+    const wanted = /^\/api\/jam\/([a-z0-9]{1,20})$/.exec(path)?.[1];
+    if (req.method === 'GET' && wanted) {
+      const room = rooms.get(wanted);
+      return room ? json(200, room.summary()) : json(404, {});
+    }
+
     const entry = Object.hasOwn(FILES, path) ? FILES[path] : /^\/j\/[a-z0-9]{1,20}$/.test(path) ? page : null;
     if (!entry || (req.method !== 'GET' && req.method !== 'HEAD')) {
       res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
@@ -78,25 +103,35 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
   const send = (ws, msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
   const notice = (ws, text, kind = 'error') => send(ws, { t: 'notice', kind, text });
 
-  function broadcast(room) {
-    const state = room.snapshot();
-    for (const ws of room.connections()) {
-      const { member } = ws;
-      send(ws, {
-        t: 'state',
-        room: state,
-        you: { id: member.id, isHost: member.isHost, canControl: room.canControl(member) },
-        publicUrl,
-      });
-    }
+  function sendState(ws, roomJson) {
+    if (ws.readyState !== ws.OPEN) return;
+    // Someone whose connection can't keep up gets dropped; their page reconnects and catches up.
+    if (ws.bufferedAmount > MAX_BUFFERED) return ws.terminate();
+    const { member, room } = ws;
+    const you = { id: member.id, isHost: member.isHost, canControl: room.canControl(member) };
+    ws.send(`{"t":"state","room":${roomJson},"you":${JSON.stringify(you)},"link":${JSON.stringify(link)}}`);
   }
 
-  function enter(ws, room, msg) {
+  // Tells everyone in the room what changed. Bursts are merged, and nothing is
+  // sent when nothing changed, so one busy guest can't flood the rest.
+  function broadcast(room) {
+    room.pending ??= setTimeout(() => {
+      room.pending = null;
+      const roomJson = JSON.stringify(room.snapshot());
+      const sent = roomJson + JSON.stringify(link);
+      if (sent === room.sent) return;
+      room.sent = sent;
+      for (const ws of room.connections()) sendState(ws, roomJson);
+    }, BROADCAST_DELAY_MS);
+  }
+
+  function enter(ws, room, msg, host) {
     if (ws.room) return;
-    const { key, member } = room.join({ key: typeof msg.key === 'string' ? msg.key : '', name: cleanName(msg.name), conn: ws });
+    const { key, member } = room.join({ key: typeof msg.key === 'string' ? msg.key : '', name: cleanName(msg.name), conn: ws, host });
     ws.room = room;
     ws.member = member;
     send(ws, { t: 'joined', code: room.code, key });
+    sendState(ws, JSON.stringify(room.snapshot()));
     broadcast(room);
   }
 
@@ -170,10 +205,11 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
         if (rooms.size >= MAX_ROOMS) return notice(ws, 'Too many jams are running on this server.');
         const room = new Room(newRoomCode());
         rooms.set(room.code, room);
-        enter(ws, room, msg);
+        enter(ws, room, msg, true);
       } else if (msg.t === 'join') {
         const room = rooms.get(String(msg.code));
-        if (room) enter(ws, room, msg);
+        // Whoever is at the host computer hosts the main jam.
+        if (room) enter(ws, room, msg, room.main && ws.local);
         else send(ws, { t: 'gone' });
       }
       return;
@@ -188,13 +224,18 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
     } else if (msg.t === 'addIds') {
       adding(ws, () => addTrackIds(ws, msg.ids));
     } else if (msg.t === 'duration') {
-      if (room.reportDuration(msg.id, msg.ms)) broadcast(room);
+      room.reportDuration(member, msg.id, msg.ms);
+      broadcast(room);
     } else if (msg.t === 'done') {
       if (room.reportDone(member, ws, msg.rev, msg.kind)) broadcast(room);
     }
   }
 
-  wss.on('connection', (ws) => {
+  // ws repeats the web server's errors here; index.js deals with them.
+  wss.on('error', () => {});
+
+  wss.on('connection', (ws, req) => {
+    ws.local = isLocal(req);
     ws.alive = true;
     ws.budget = 60;
     ws.on('pong', () => (ws.alive = true));
@@ -226,7 +267,8 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
     for (const ws of wss.clients) ws.budget = Math.min(60, ws.budget + 20);
     for (const [code, room] of rooms) {
       if (room.tick()) broadcast(room);
-      if (room.emptySince !== null && Date.now() - room.emptySince > ROOM_TTL_MS) rooms.delete(code);
+      const ttl = room.current || room.rev ? ROOM_TTL_MS : UNUSED_ROOM_TTL_MS;
+      if (!room.main && room.emptySince !== null && Date.now() - room.emptySince > ttl) rooms.delete(code);
     }
   }, 1000);
 
@@ -245,8 +287,8 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
   return {
     http,
     rooms,
-    setPublicUrl(url) {
-      publicUrl = url;
+    setLink(state, url = null) {
+      link = { state, url };
       for (const room of rooms.values()) broadcast(room);
     },
     async close() {

@@ -4,6 +4,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 
 export const MAX_QUEUE = 200;
 export const MAX_MEMBERS = 50;
+const MAX_TABS = 5; // connections per person
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 // A new track starts slightly in the future so every browser has time to load it.
@@ -11,6 +12,8 @@ export const START_LEAD_MS = 1500;
 // How long after the expected end we wait before moving on without a "finished" report.
 const END_GRACE_MS = 5000;
 const EMPTY_PAUSE_MS = 15_000;
+// One guest's word on how long a song is only counts once others have had time to load it.
+const LONE_REPORT_MS = 10_000;
 const MAX_TRACK_MS = 24 * 60 * 60 * 1000;
 
 const id = (bytes = 6) => randomBytes(bytes).toString('hex');
@@ -22,8 +25,10 @@ export function newRoomCode() {
 export class CommandError extends Error {}
 
 export class Room {
-  constructor(code, now = Date.now) {
+  // The main jam is the one shown on the home page. It lasts as long as the server.
+  constructor(code, { now = Date.now, main = false } = {}) {
     this.code = code;
+    this.main = main;
     this.now = now;
     this.members = new Map(); // secret key -> { id, name, isHost, conns:Set }
     this.queue = [];
@@ -33,6 +38,8 @@ export class Room {
     this.anchorAt = now();
     this.rev = 0; // bumped on every playback change; stale client reports are ignored
     this.durationMs = 0;
+    this.durations = new Map(); // member -> length they reported for the current song
+    this.songSince = now();
     this.guestControls = false;
     this.done = new Map(); // conn -> 'finish' | 'error', for the current rev
     this.emptySince = now();
@@ -40,15 +47,16 @@ export class Room {
 
   // --- members -------------------------------------------------------------
 
-  join({ key, name, conn }) {
+  join({ key, name, conn, host = false }) {
     let member = key ? this.members.get(key) : undefined;
     if (!member) {
-      if (this.onlineMembers().length >= MAX_MEMBERS) throw new CommandError('This jam is full.');
+      if (!host && this.onlineMembers().length >= MAX_MEMBERS) throw new CommandError('This jam is full.');
       key = randomBytes(18).toString('base64url');
-      member = { id: id(), name, isHost: this.members.size === 0, conns: new Set() };
+      member = { id: id(), name, isHost: host, conns: new Set() };
       this.members.set(key, member);
       this.pruneMembers();
     }
+    if (member.conns.size >= MAX_TABS) throw new CommandError('You have this jam open in too many tabs.');
     member.name = name;
     member.conns.add(conn);
     this.emptySince = null;
@@ -109,6 +117,8 @@ export class Room {
   startNext() {
     this.current = this.queue.shift() ?? null;
     this.durationMs = 0;
+    this.durations.clear();
+    this.songSince = this.now();
     this.anchor(this.current ? -START_LEAD_MS : 0, Boolean(this.current));
   }
 
@@ -175,12 +185,25 @@ export class Room {
 
   // --- reports from players ------------------------------------------------
 
-  reportDuration(itemId, ms) {
-    if (this.current?.id !== itemId || !Number.isFinite(ms) || ms <= 0) return false;
-    const next = Math.min(ms, MAX_TRACK_MS);
-    if (next <= this.durationMs) return false;
-    this.durationMs = next;
-    return true;
+  // The host's figure wins. Without one, take the middle of what everyone says,
+  // so a single guest can't make a song look over or endless.
+  reportDuration(member, itemId, ms) {
+    if (this.current?.id !== itemId || !Number.isFinite(ms) || ms <= 0) return;
+    this.durations.set(member, Math.min(ms, MAX_TRACK_MS));
+    const sorted = [...this.durations.values()].sort((a, b) => a - b);
+    const host = [...this.durations].find(([m]) => m.isHost)?.[1];
+    this.durationMs = host ?? sorted[Math.floor(sorted.length / 2)];
+  }
+
+  durationTrusted() {
+    if (!this.durationMs) return false;
+    const reporters = [...this.durations.keys()];
+    return (
+      reporters.some((m) => m.isHost) ||
+      reporters.length > 1 ||
+      this.onlineMembers().length === 1 ||
+      this.now() - this.songSince > LONE_REPORT_MS
+    );
   }
 
   reportDone(member, conn, rev, kind) {
@@ -201,8 +224,9 @@ export class Room {
     const everyoneDone = conns.length > 0 && conns.every((c) => this.done.has(c));
     const pos = this.position();
     const someoneFinished = [...this.done.values()].includes('finish');
-    const atEnd = this.durationMs > 0 && pos >= this.durationMs - 1500;
-    const overdue = this.durationMs > 0 && pos >= this.durationMs + END_GRACE_MS;
+    const known = this.durationTrusted();
+    const atEnd = known && pos >= this.durationMs - 1500;
+    const overdue = known && pos >= this.durationMs + END_GRACE_MS;
     if (!(everyoneDone || (someoneFinished && atEnd) || overdue)) return false;
     this.startNext();
     return true;
@@ -221,9 +245,25 @@ export class Room {
 
   // --- view ----------------------------------------------------------------
 
+  // What someone sees before they join.
+  summary() {
+    const online = this.onlineMembers();
+    const host = online.find((m) => m.isHost) ?? [...this.members.values()].find((m) => m.isHost);
+    const { title, artist, artwork } = this.current ?? {};
+    return {
+      code: this.code,
+      main: this.main,
+      host: host?.name ?? null,
+      people: online.length,
+      playing: this.playing,
+      current: this.current ? { title, artist, artwork } : null,
+    };
+  }
+
   snapshot() {
     return {
       code: this.code,
+      main: this.main,
       rev: this.rev,
       playing: this.playing,
       pos: this.anchorPos,
