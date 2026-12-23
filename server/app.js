@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer } from 'ws';
@@ -56,6 +57,11 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
   const rooms = new Map();
   const mainRoom = new Room(newRoomCode(), { main: true });
   rooms.set(mainRoom.code, mainRoom);
+  // Lets the host in from another device, for when the host computer runs unattended.
+  const hostToken = randomBytes(18).toString('base64url');
+  const isHostToken = (t) =>
+    typeof t === 'string' && t.length === hostToken.length && Buffer.byteLength(t) === hostToken.length &&
+    timingSafeEqual(Buffer.from(t), Buffer.from(hostToken));
   let link = { state: 'off', url: null }; // the public address: opening | ready | off
 
   const http = createServer(async (req, res) => {
@@ -208,8 +214,8 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
         enter(ws, room, msg, true);
       } else if (msg.t === 'join') {
         const room = rooms.get(String(msg.code));
-        // Whoever is at the host computer hosts the main jam.
-        if (room) enter(ws, room, msg, room.main && ws.local);
+        // The main jam is hosted from the host computer, or by whoever has the host link.
+        if (room) enter(ws, room, msg, room.main && (ws.local || isHostToken(msg.host)));
         else send(ws, { t: 'gone' });
       }
       return;
@@ -287,6 +293,7 @@ export function createApp({ resolve = resolveLink, resolveId = resolveTrackId } 
   return {
     http,
     rooms,
+    hostToken,
     setLink(state, url = null) {
       link = { state, url };
       for (const room of rooms.values()) broadcast(room);

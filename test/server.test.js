@@ -96,6 +96,27 @@ test('the laptop hosts the main jam, and visitors from the tunnel are guests', a
   assert.ok(!JSON.stringify(jam).includes('Bo'), 'guest names stay inside the jam');
 });
 
+test('the host link makes someone the host from anywhere, and guesses do not', async (t) => {
+  const { client, app } = await start(t);
+  const [code] = app.rooms.keys();
+  for (const host of ['', 'x'.repeat(24), 'é'.repeat(24), 5, null]) {
+    const guest = await client({ t: 'join', code, name: 'Bo', host }, TUNNEL);
+    assert.equal((await guest.state(() => true)).you.isHost, false);
+    guest.ws.close();
+  }
+  const guest = await client({ t: 'join', code, name: 'Ana' }, TUNNEL);
+  const { key } = await guest.next((m) => m.t === 'joined');
+  const owner = await client({ t: 'join', code, name: 'Ana', key, host: app.hostToken }, TUNNEL);
+  const state = await owner.state(() => true);
+  assert.equal(state.you.isHost, true, 'also when they were a guest first');
+  assert.ok(!JSON.stringify(state).includes(app.hostToken));
+
+  const other = await client({ t: 'create', name: 'Cy' }, TUNNEL);
+  const separate = (await other.next((m) => m.t === 'joined')).code;
+  const visitor = await client({ t: 'join', code: separate, name: 'Ana', host: app.hostToken }, TUNNEL);
+  assert.equal((await visitor.state(() => true)).you.isHost, false, 'it only covers the main jam');
+});
+
 test('separate jams are reachable by code but not listed on the home page', async (t) => {
   const { client, host } = await start(t);
   const owner = await client({ t: 'create', name: 'Cy' }, TUNNEL);

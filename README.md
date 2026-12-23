@@ -37,6 +37,22 @@ Then open the folder and double-click **Start-Jam.cmd** (Windows) or **start-jam
 
 Only the host computer has a console window. Closing it ends the jam.
 
+### Run it on a computer you're not sitting at
+
+On Windows, run this in the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File Background.ps1          # start, with no window
+powershell -ExecutionPolicy Bypass -File Background.ps1 -Stop    # stop
+```
+
+It prints two addresses and saves them in `address.txt`:
+
+- **Friends** is the one to share.
+- **Host** makes whoever opens it the host, from any device. Keep it to yourself.
+
+A normal `npm start` shows both in the console too. Restarting the computer ends the jam.
+
 The first start downloads Cloudflare's `cloudflared` program into `node_modules`. It provides the public address.
 
 ### More than one jam

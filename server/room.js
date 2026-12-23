@@ -57,6 +57,7 @@ export class Room {
       this.pruneMembers();
     }
     if (member.conns.size >= MAX_TABS) throw new CommandError('You have this jam open in too many tabs.');
+    if (host) member.isHost = true; // a guest who later opens the host link
     member.name = name;
     member.conns.add(conn);
     this.emptySince = null;

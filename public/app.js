@@ -42,7 +42,7 @@ function connect() {
     for (let i = 0; i < 5; i++) setTimeout(ping, i * 120);
     // Measure the clock before joining, so the first song starts in the right place.
     setTimeout(() => {
-      send(code ? { t: 'join', code, name, key: store.get(`jam:key:${code}`) } : { t: 'create', name });
+      send(code ? { t: 'join', code, name, key: store.get(`jam:key:${code}`), host: store.get('jam:host') ?? undefined } : { t: 'create', name });
     }, 650);
   };
   ws.onmessage = (e) => {
@@ -299,7 +299,7 @@ async function getJson(path) {
 // The card at the top of the home page: join the jam in `jam`, or start one if it's null.
 function showEntry(jam, { local = false } = {}) {
   code = jam?.code ?? null;
-  const mine = jam && (jam.main ? local : Boolean(store.get(`jam:key:${jam.code}`)));
+  const mine = jam && (jam.main ? local || Boolean(store.get('jam:host')) : Boolean(store.get(`jam:key:${jam.code}`)));
   const song = jam?.current;
 
   $('entry-now').hidden = !song;
@@ -415,6 +415,12 @@ function drawWave() {
 
 $('name').value = name;
 drawWave();
+// The host link ends in #host=…, which browsers never send over the network with the page request.
+const hostToken = /^#host=([\w-]+)$/.exec(location.hash)?.[1];
+if (hostToken) {
+  store.set('jam:host', hostToken);
+  history.replaceState(null, '', location.pathname);
+}
 const invited = /^\/j\/([a-z0-9]+)$/.exec(location.pathname)?.[1];
 if (invited) showInvite(invited);
 else showHome();
